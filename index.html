@@ -6723,7 +6723,6 @@ react/cjs/react-jsx-runtime.production.js:
 */
 </script>
 <script>
-
 (() => {
   "use strict";
 
@@ -7160,18 +7159,50 @@ react/cjs/react-jsx-runtime.production.js:
   function missionClaimed(city, id) {
     return city.missionDay === today() && (city.missionsClaimed || []).includes(id);
   }
+  function captureWeatherBaseline(instance) {
+    const color = instance?.fog?.color;
+    const base = instance.__azmayoWeatherBase || {};
+    if (color && base.fogColor === undefined) base.fogColor = color.clone?.() ?? color.getHex?.() ?? color;
+    if (Number.isFinite(instance?.fog?.near) && base.fogNear === undefined) base.fogNear = instance.fog.near;
+    if (Number.isFinite(instance?.fog?.far) && base.fogFar === undefined) base.fogFar = instance.fog.far;
+    if (Number.isFinite(instance?.sunLight?.intensity) && base.sunIntensity === undefined) base.sunIntensity = instance.sunLight.intensity;
+    instance.__azmayoWeatherBase = base;
+    return base;
+  }
+  function updateWeatherBaseline(instance) {
+    const base = captureWeatherBaseline(instance);
+    const color = instance?.fog?.color;
+    if (color) base.fogColor = color.clone?.() ?? color.getHex?.() ?? color;
+    if (Number.isFinite(instance?.sunLight?.intensity)) base.sunIntensity = instance.sunLight.intensity;
+    return base;
+  }
+  function restoreFogColor(fog, color) {
+    if (!fog?.color || color === undefined || color === null) return;
+    if (typeof color === "number" && typeof fog.color.setHex === "function") fog.color.setHex(color);
+    else if (typeof fog.color.copy === "function" && typeof color !== "number") fog.color.copy(color);
+    else if (typeof fog.color.set === "function") fog.color.set(color);
+  }
   function applyWeatherToScene(instance) {
-    if (!instance?.fog || !instance?.sunLight) return;
+    if (!instance) return;
+    const base = captureWeatherBaseline(instance);
     const settings = currentWeather === "rain"
       ? { color: "#8295a7", near: 75, far: 235, sun: 0.68 }
       : currentWeather === "snow"
         ? { color: "#becbd8", near: 85, far: 255, sun: 0.82 }
         : null;
-    if (!settings) return;
-    instance.fog.color.set(settings.color);
-    instance.fog.near = settings.near;
-    instance.fog.far = settings.far;
-    instance.sunLight.intensity *= settings.sun;
+    if (instance.fog) {
+      restoreFogColor(instance.fog, base.fogColor);
+      if (Number.isFinite(base.fogNear)) instance.fog.near = base.fogNear;
+      if (Number.isFinite(base.fogFar)) instance.fog.far = base.fogFar;
+      if (settings) {
+        instance.fog.color?.set?.(settings.color);
+        instance.fog.near = settings.near;
+        instance.fog.far = settings.far;
+      }
+    }
+    if (instance.sunLight && Number.isFinite(base.sunIntensity)) {
+      instance.sunLight.intensity = base.sunIntensity * (settings?.sun ?? 1);
+    }
   }
   function attachGame(instance) {
     if (!instance || instance.__azmayoEnhanced) return;
@@ -7213,9 +7244,14 @@ react/cjs/react-jsx-runtime.production.js:
     const originalDayNight = instance.updateDayNight.bind(instance);
     instance.updateDayNight = function (delta) {
       const state = originalDayNight(delta);
+      // The game recomputes day/night lighting each frame; refresh that clean
+      // baseline before applying weather so the multiplier never compounds.
+      updateWeatherBaseline(this);
       applyWeatherToScene(this);
       return state;
     };
+    captureWeatherBaseline(instance);
+    applyWeatherToScene(instance);
     if (safeRawGet("azmayo_once_intro_v1") !== "true") {
       safeRawSet("azmayo_once_intro_v1", "true");
       setTimeout(() => toast("ابزارهای جدید شهر از دکمهٔ ✦ پایین صفحه در دسترس‌اند. از ذخیرهٔ چندگانه و خروجی JSON هم استفاده کنید.", "success"), 600);
@@ -7812,8 +7848,6 @@ react/cjs/react-jsx-runtime.production.js:
   setInterval(observe, 650);
   setTimeout(() => { if (!window.__azmayoGame) bootError.classList.add("show"); }, 12000);
 })();
-
-
 </script>
 </body>
 </html>
